@@ -1,9 +1,18 @@
 package main
 
+import "core:debug/trace"
+
 DAY :: #config(DAY, 0)
 PART :: #config(PART, 0)
 
 main :: proc() {
+	track: trace.Tracking_Allocator
+	trace.tracking_allocator_init(&track, context.allocator)
+	context.allocator = trace.tracking_allocator(&track)
+
+	defer trace.tracking_allocator_destroy(&track)
+	defer trace.tracking_allocator_print_results(&track)
+
 	when DAY < 1 || DAY > 12 {
 		#panic("invalid DAY; provide -define:DAY=1 through -define:DAY=12")
 	} else when PART != 1 && PART != 2 {
