@@ -352,6 +352,7 @@ day_9_2 :: proc() {
 	}
 
 	s: Solver
+	defer delete(s.log)
 	s.grid = grid
 	for row in grid do for cell in row do if cell != .Obstruction do s.open_cells += 1
 
