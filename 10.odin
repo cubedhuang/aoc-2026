@@ -5,7 +5,7 @@ import "core:container/queue"
 import "core:fmt"
 import "core:strings"
 
-input_10 := #load("input/10.test", string)
+input_10 := #load("input/10.input", string)
 
 day_10_1 :: proc() {
 	product := 1
