@@ -1,5 +1,6 @@
 package main
 
+import "core:container/priority_queue"
 import "core:container/queue"
 import "core:fmt"
 import "core:strings"
@@ -66,7 +67,6 @@ day_10_2 :: proc() {
 	for region in strings.split_iterator(&input_10, "\n\n") {
 		steps := day_10_2_region(region)
 		product *= steps
-		fmt.println("running product", product)
 	}
 	fmt.println(product)
 }
@@ -79,6 +79,49 @@ day_10_2_region :: proc(region: string) -> (steps: int) {
 	lines := strings.split_lines(region)
 	defer delete(lines)
 	grid := transmute([][]u8)lines
+
+	calculate_distances :: proc(grid: [][]u8) -> (distances: [][]int) {
+		distances = make([][]int, len(grid))
+		for &row in distances do row = make([]int, len(grid[0]))
+
+		visited: map[[2]int]struct{}
+		defer delete(visited)
+
+		Point :: struct {
+			pos:  [2]int,
+			dist: int,
+		}
+		q: queue.Queue(Point)
+		defer queue.destroy(&q)
+
+		for start_row, start_r in grid do for start_cell, start_c in start_row {
+			if start_cell != 'S' do continue
+
+			defer clear(&visited)
+			defer queue.clear(&q)
+
+			queue.enqueue(&q, {{start_r, start_c}, 0})
+			for queue.len(q) > 0 {
+				point := queue.dequeue(&q)
+				if point.pos in visited do continue
+				visited[point.pos] = {}
+				distances[point.pos.x][point.pos.y] = point.dist
+
+				OFFSETS :: [][2]int{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}
+				for offset in OFFSETS {
+					next := point.pos + offset
+					if grid[next.x][next.y] != '#' {
+						queue.enqueue(&q, {next, point.dist + 1})
+					}
+				}
+			}
+		}
+
+		return
+	}
+	distances := calculate_distances(grid)
+	defer delete(distances)
+	defer for row in distances do delete(row)
 
 	robot_count := 0
 	start_positions: [MAX_ROBOTS][2]int
@@ -97,12 +140,30 @@ day_10_2_region :: proc(region: string) -> (steps: int) {
 		positions: [MAX_ROBOTS][2]int,
 		steps:     int,
 	}
-	q: queue.Queue(State)
-	defer queue.destroy(&q)
+	pq: priority_queue.Priority_Queue(State)
+	context.user_ptr = &distances
+	priority_queue.init(
+		&pq,
+		proc(a, b: State) -> bool {
+			distances := cast(^[][]int)context.user_ptr
+			a_max_dist := 0
+			for pos in a.positions {
+				a_max_dist = max(a_max_dist, distances[pos.x][pos.y])
+			}
+			b_max_dist := 0
+			for pos in b.positions {
+				b_max_dist = max(b_max_dist, distances[pos.x][pos.y])
+			}
+			// fmt.println("max dists", a_max_dist, b_max_dist)
+			return a.steps + a_max_dist < b.steps + b_max_dist
+		},
+		priority_queue.default_swap_proc(State),
+	)
+	defer priority_queue.destroy(&pq)
 
-	queue.enqueue(&q, {start_positions, 0})
-	for queue.len(q) > 0 {
-		state := queue.dequeue(&q)
+	priority_queue.push(&pq, {start_positions, 0})
+	for priority_queue.len(pq) > 0 {
+		state := priority_queue.pop(&pq)
 		if state.positions in visited do continue
 		visited[state.positions] = {}
 
@@ -126,7 +187,7 @@ day_10_2_region :: proc(region: string) -> (steps: int) {
 				}
 			}
 			if next != state.positions {
-				queue.enqueue(&q, {next, state.steps + 1})
+				priority_queue.push(&pq, {next, state.steps + 1})
 			}
 		}
 	}
