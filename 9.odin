@@ -136,9 +136,6 @@ day_9_2 :: proc() {
 	input, grid := day_9_load()
 	defer delete(input)
 	defer delete(grid)
-	// probably doing the easy stuff will make the backtracking faster?
-	// actually now that i think about it backtracking would have solved these first anyways
-	day_9_1_solve(grid)
 
 	Edge :: enum u8 {
 		Unknown,
@@ -170,7 +167,6 @@ day_9_2 :: proc() {
 		// v[r][c] is the edge between grid[r][c] and grid[r+1][c]
 		h, v:       [][]Edge,
 		other_end:  [][][2]int,
-		log:        [dynamic]Log,
 		connected:  int,
 		open_cells: int,
 	}
@@ -215,128 +211,92 @@ day_9_2 :: proc() {
 		return
 	}
 
-	@(require_results)
-	set_edge :: proc(s: ^Solver, ref: Edge_Ref, to: Edge) -> (ok: bool) {
+	ref_cells :: proc(s: ^Solver, ref: Edge_Ref) -> (a, b: [2]int) {
+		if ref.horizontal {
+			return {ref.r, ref.c}, {ref.r, ref.c + 1}
+		} else {
+			return {ref.r, ref.c}, {ref.r + 1, ref.c}
+		}
+	}
+
+	set_edge :: proc(s: ^Solver, ref: Edge_Ref, to: Edge) {
 		if ref.horizontal {
 			edge := s.h[ref.r][ref.c]
 			if edge != .Unknown {
-				if edge == to do return true
-				else do return false
+				assert(edge == to)
+				return
 			}
 			if to == .Connected {
 				a, b := s.other_end[ref.r][ref.c], s.other_end[ref.r][ref.c + 1]
-				if a == {ref.r, ref.c + 1} && s.connected + 1 != s.open_cells {
-					return false
-				}
+				assert(a != {ref.r, ref.c + 1} || s.connected + 1 == s.open_cells)
 				s.connected += 1
-				append(
-					&s.log,
-					Log_End{a, s.other_end[a.x][a.y]},
-					Log_End{b, s.other_end[b.x][b.y]},
-				)
 				s.other_end[a.x][a.y], s.other_end[b.x][b.y] = b, a
 			}
-			append(&s.log, Log_Edge{ref, edge})
 			s.h[ref.r][ref.c] = to
-			return true
 		} else {
 			edge := s.v[ref.r][ref.c]
 			if edge != .Unknown {
-				if edge == to do return true
-				else do return false
+				assert(edge == to)
+				return
 			}
 			if to == .Connected {
 				a, b := s.other_end[ref.r][ref.c], s.other_end[ref.r + 1][ref.c]
-				if a == {ref.r + 1, ref.c} && s.connected + 1 != s.open_cells {
-					return false
-				}
+				assert(a != {ref.r + 1, ref.c} || s.connected + 1 == s.open_cells)
 				s.connected += 1
-				append(
-					&s.log,
-					Log_End{a, s.other_end[a.x][a.y]},
-					Log_End{b, s.other_end[b.x][b.y]},
-				)
 				s.other_end[a.x][a.y], s.other_end[b.x][b.y] = b, a
 			}
-			append(&s.log, Log_Edge{ref, edge})
 			s.v[ref.r][ref.c] = to
-			return true
 		}
 	}
 
-	// only propagates *guaranteed* connections
-	//
-	// ok = false when there are contradictions
-	@(require_results)
-	propagate :: proc(s: ^Solver) -> (ok: bool) {
+	propagate :: proc(s: ^Solver) {
 		q: queue.Queue([2]int)
 		defer queue.destroy(&q)
-		for row, r in s.other_end {
-			for cell, c in row {
-				queue.enqueue(&q, {r, c})
-			}
+
+		queued := make([][]bool, len(s.grid))
+		defer delete(queued)
+		for &row in queued do row = make([]bool, len(s.grid[0]))
+		defer for row in queued do delete(row)
+
+		push :: proc(q: ^queue.Queue([2]int), queued: [][]bool, cell: [2]int) {
+			if queued[cell.x][cell.y] do return
+			queued[cell.x][cell.y] = true
+			queue.enqueue(q, cell)
 		}
+		across :: proc(s: ^Solver, ref: Edge_Ref, cell: [2]int) -> [2]int {
+			a, b := ref_cells(s, ref)
+			return b if a == cell else a
+		}
+
+		for row, r in s.grid do for cell, c in row do if cell == .Damaged do push(&q, queued, {r, c})
+
 		for queue.len(q) > 0 {
 			cell := queue.dequeue(&q)
+			queued[cell.x][cell.y] = false
 			r, c := cell.x, cell.y
-			if r < 0 || r >= len(s.other_end) || c < 0 || c >= len(s.other_end[0]) do continue
 			connected, disconnected := cell_dirs(s, r, c)
-			if s.grid[r][c] == .Obstruction do continue
-			if card(connected) >= 3 || card(disconnected) >= 3 do return false
 			if card(connected) + card(disconnected) == 4 do continue
-			if card(connected) == 2 do for other in ~connected {
+			if card(connected) == 2 do for other in ~(connected | disconnected) {
 				ref := edge_ref(s, r, c, other) or_continue
-				set_edge(s, ref, .Disconnected) or_return
-				queue.append(&q, {r - 1, c}, {r + 1, c}, {r, c - 1}, {r, c + 1})
+				set_edge(s, ref, .Disconnected)
+				push(&q, queued, across(s, ref, cell))
 			}
-			else if card(disconnected) == 2 do for other in ~disconnected {
+			else if card(disconnected) == 2 do for other in ~(connected | disconnected) {
 				ref := edge_ref(s, r, c, other) or_continue
-				set_edge(s, ref, .Connected) or_return
-				queue.append(&q, {r - 1, c}, {r + 1, c}, {r, c - 1}, {r, c + 1})
+				a, b := ref_cells(s, ref)
+				set_edge(s, ref, .Connected)
+				push(&q, queued, across(s, ref, cell))
+				push(&q, queued, s.other_end[a.x][a.y])
+				push(&q, queued, s.other_end[b.x][b.y])
 			}
-		}
-		return true
-	}
-
-	solve :: proc(s: ^Solver) -> (ok: bool) {
-		propagate(s) or_return
-		if s.connected == s.open_cells do return true
-
-		guess_target: Edge_Ref
-		choose: for row, r in s.other_end {
-			for cell, c in row {
-				connected, disconnected := cell_dirs(s, r, c)
-				if card(connected) + card(disconnected) == 4 do continue
-				for d in ~(connected | disconnected) {
-					guess_target, ok = edge_ref(s, r, c, d)
-					assert(ok, "unknown edge ref must be valid")
-					break choose
+			else do for d in ~(connected | disconnected) {
+				ref := edge_ref(s, r, c, d) or_continue
+				a, b := ref_cells(s, ref)
+				if s.other_end[a.x][a.y] == b && s.connected + 1 != s.open_cells {
+					set_edge(s, ref, .Disconnected)
+					push(&q, queued, cell)
+					push(&q, queued, across(s, ref, cell))
 				}
-			}
-		}
-
-		log_start := len(s.log)
-		if set_edge(s, guess_target, .Connected) && solve(s) do return true
-		rollback(s, log_start)
-
-		set_edge(s, guess_target, .Disconnected) or_return
-		return solve(s)
-	}
-
-	rollback :: proc(s: ^Solver, target_len: int) {
-		for len(s.log) > target_len {
-			log := pop(&s.log)
-			switch log in log {
-			case Log_Edge:
-				if log.edge.horizontal {
-					if s.h[log.edge.r][log.edge.c] == .Connected do s.connected -= 1
-					s.h[log.edge.r][log.edge.c] = log.old
-				} else {
-					if s.v[log.edge.r][log.edge.c] == .Connected do s.connected -= 1
-					s.v[log.edge.r][log.edge.c] = log.old
-				}
-			case Log_End:
-				s.other_end[log.cell.x][log.cell.y] = log.old
 			}
 		}
 	}
@@ -352,7 +312,6 @@ day_9_2 :: proc() {
 	}
 
 	s: Solver
-	defer delete(s.log)
 	s.grid = grid
 	for row in grid do for cell in row do if cell != .Obstruction do s.open_cells += 1
 
@@ -380,21 +339,19 @@ day_9_2 :: proc() {
 			if cell == .Obstruction {
 				for d in Dir {
 					ref := edge_ref(&s, r, c, d) or_continue
-					ok := set_edge(&s, ref, .Disconnected)
-					assert(ok)
+					set_edge(&s, ref, .Disconnected)
 				}
 			} else if cell != .Damaged {
 				dirs := tile_dirs[cell]
 				for d in Dir {
 					ref := edge_ref(&s, r, c, d) or_continue
-					ok := set_edge(&s, ref, .Connected if d in dirs else .Disconnected)
-					assert(ok)
+					set_edge(&s, ref, .Connected if d in dirs else .Disconnected)
 				}
 			}
 		}
 	}
 
-	assert(solve(&s), "should find a solution")
+	propagate(&s)
 	update_grid(&s)
 
 	// for row in grid {
